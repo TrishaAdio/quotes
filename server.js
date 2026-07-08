@@ -56,46 +56,78 @@ function quoteOfTheDay(date = new Date()) {
   return quotes[index];
 }
 
+// Formats a quote for the response, including optional fields only when set.
+function formatQuote(quote) {
+  const out = { quote: quote.text, author: quote.author };
+  if (quote.moral) out.moral = quote.moral;
+  if (quote.tags && quote.tags.length) out.tags = quote.tags;
+  return out;
+}
+
 app.get("/", (_req, res) => {
   res.json({
     name: "Life Morals Quotes API",
+    total: quotes.length,
     endpoints: {
-      "GET /quote": "Returns a fresh life-moral quote (never the same twice in a row).",
+      "GET /quote": "Returns a fresh quote (never the same twice in a row).",
       "GET /quote-of-the-day": "Returns the quote of the day (same all day, changes daily).",
-      "GET /quotes": "Returns the full list of quotes.",
+      "GET /quotes": "Returns quotes. Supports ?page & ?limit for paging.",
       "GET /quotes?long=true": "Returns only the longer quotes.",
+      "GET /quotes?q=word": "Search quotes by text or author.",
       "GET /health": "Health check."
     }
   });
 });
 
 app.get("/quote", (_req, res) => {
-  const quote = nextQuote();
-  res.json({
-    quote: quote.text,
-    moral: quote.moral,
-    author: quote.author
-  });
+  res.json(formatQuote(nextQuote()));
 });
 
 app.get("/quote-of-the-day", (_req, res) => {
-  const quote = quoteOfTheDay();
   const now = new Date();
-  res.json({
-    date: now.toISOString().slice(0, 10),
-    quote: quote.text,
-    moral: quote.moral,
-    author: quote.author
-  });
+  res.json({ date: now.toISOString().slice(0, 10), ...formatQuote(quoteOfTheDay()) });
 });
 
 // A quote counts as "long" once its text passes this many characters.
 const LONG_THRESHOLD = 120;
 
 app.get("/quotes", (req, res) => {
-  const longOnly = req.query.long === "true";
-  const list = longOnly ? quotes.filter((q) => q.text.length >= LONG_THRESHOLD) : quotes;
-  res.json({ count: list.length, quotes: list });
+  let list = quotes;
+
+  if (req.query.long === "true") {
+    list = list.filter((q) => q.text.length >= LONG_THRESHOLD);
+  }
+
+  const search = (req.query.q || "").toString().trim().toLowerCase();
+  if (search) {
+    list = list.filter(
+      (q) =>
+        q.text.toLowerCase().includes(search) ||
+        (q.author && q.author.toLowerCase().includes(search))
+    );
+  }
+
+  const total = list.length;
+
+  // Optional paging: ?page=1&limit=50 (defaults to the whole list).
+  const hasPaging = req.query.page !== undefined || req.query.limit !== undefined;
+  let page = 1;
+  let limit = total;
+  if (hasPaging) {
+    page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const start = (page - 1) * limit;
+    list = list.slice(start, start + limit);
+  }
+
+  const body = { total, count: list.length };
+  if (hasPaging) {
+    body.page = page;
+    body.limit = limit;
+    body.pages = Math.ceil(total / limit);
+  }
+  body.quotes = list.map(formatQuote);
+  res.json(body);
 });
 
 app.get("/health", (_req, res) => {
